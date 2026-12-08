@@ -81,13 +81,14 @@ def check_database_connection() -> Tuple[str, str]:
         )
 
 
-def init_db_tables() -> None:
-    """Create all declared tables in PostgreSQL if they do not exist."""
-    if engine is None:
+def init_db_tables(bind_engine: Engine | None = None) -> None:
+    """Create all declared MediStock tables if missing without altering existing data."""
+    target_engine = bind_engine or engine
+    if target_engine is None:
         raise RuntimeError(
             "Cannot initialize tables because DATABASE_URL is not configured."
         )
     # Import models so Base.metadata registers every table before create_all.
     import app.models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=target_engine, checkfirst=True)

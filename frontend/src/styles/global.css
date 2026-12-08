@@ -270,6 +270,10 @@ body {
   cursor: pointer;
 }
 
+a.btn {
+  text-decoration: none;
+}
+
 .btn:hover {
   background-color: #f8fafc;
 }
@@ -345,7 +349,7 @@ body {
 
 .two-col-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: var(--space-4);
 }
 

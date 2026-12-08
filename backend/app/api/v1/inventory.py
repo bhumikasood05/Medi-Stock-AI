@@ -1,13 +1,14 @@
 """CRUD API endpoints for inventory batches, daily consumption logs, and seeding."""
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.v1.deps import get_or_404
-from app.core.database import get_db
+from app.core.database import get_db, init_db_tables
 from app.models.consumption_log import ConsumptionLog
 from app.models.facility import Facility
 from app.models.inventory_batch import InventoryBatch
@@ -24,6 +25,7 @@ from app.schemas.inventory import (
 )
 from app.services.seed_service import seed_simulated_data
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/inventory", tags=["Inventory & Consumption"])
 
 
@@ -270,5 +272,9 @@ def create_consumption_log(
     summary="Idempotently seed realistic simulated healthcare data",
 )
 def run_simulated_seed(db: Session = Depends(get_db)) -> SeedSummaryResponse:
-    """Populate realistic simulated facilities, medicines, batches, and 90-day logs without duplicating records."""
+    """Safely initialize missing MediStock tables and idempotently seed simulated data."""
+    bind = db.get_bind()
+    existing_tables = sorted(inspect(bind).get_table_names())
+    logger.info("Database tables before MediStock initialization: %s", existing_tables)
+    init_db_tables(bind_engine=bind)
     return seed_simulated_data(db)

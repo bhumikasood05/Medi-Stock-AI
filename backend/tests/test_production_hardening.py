@@ -3,10 +3,12 @@
 from fastapi.testclient import TestClient
 import pandas as pd
 import pytest
-from sqlalchemy.pool import NullPool, QueuePool
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool, QueuePool, StaticPool
 
 from app.core.config import Settings, normalize_database_url
-from app.core.database import build_engine
+from app.core.database import build_engine, get_db
 from app.main import app
 from app.ml.stockout_model import (
     load_saved_model,
@@ -127,3 +129,45 @@ def test_serverless_engine_uses_nullpool(monkeypatch: pytest.MonkeyPatch) -> Non
     assert serverless_engine is not None
     assert isinstance(serverless_engine.pool, NullPool)
     serverless_engine.dispose()
+
+
+def test_seed_initializes_missing_tables_without_touching_unrelated_tables() -> None:
+    """POST /inventory/seed must create missing MediStock tables and preserve existing tables."""
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+    with test_engine.begin() as conn:
+        conn.execute(text("CREATE TABLE unrelated_notes (id INTEGER PRIMARY KEY, note TEXT)"))
+        conn.execute(text("INSERT INTO unrelated_notes (id, note) VALUES (1, 'keep-me')"))
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        res = client.post("/api/v1/inventory/seed")
+        assert res.status_code == 200
+        tables = set(inspect(test_engine).get_table_names())
+        assert {
+            "unrelated_notes",
+            "facilities",
+            "suppliers",
+            "medicines",
+            "inventory_batches",
+            "consumption_logs",
+            "action_logs",
+        }.issubset(tables)
+        with test_engine.connect() as conn:
+            kept = conn.execute(text("SELECT note FROM unrelated_notes WHERE id = 1")).scalar_one()
+            assert kept == "keep-me"
+    finally:
+        app.dependency_overrides.clear()
+        test_engine.dispose()
