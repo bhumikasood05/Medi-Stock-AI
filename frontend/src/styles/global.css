@@ -49,14 +49,14 @@ body {
   flex-shrink: 0;
 }
 
-.sidebar-brand h1 {
+.sidebar-brand-title {
   font-size: 1.05rem;
   margin: 0;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-.sidebar-brand p {
+.sidebar-brand-subtitle {
   font-size: 0.72rem;
   margin: 2px 0 0;
   color: #9fb3c8;
@@ -498,7 +498,7 @@ a.btn {
 
 .evidence-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: var(--space-3);
   margin-top: var(--space-3);
 }
@@ -563,5 +563,15 @@ tr.clickable-row:focus-visible {
 
   .sidebar {
     width: 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .page-content {
+    padding: var(--space-4) var(--space-3);
+  }
+
+  .chat-msg {
+    padding: var(--space-3);
   }
 }

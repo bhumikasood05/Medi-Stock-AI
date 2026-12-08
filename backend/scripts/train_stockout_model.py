@@ -1,4 +1,4 @@
-"""Reproducible training script for MediStock AI stockout demand forecasting.
+r"""Reproducible training script for MediStock AI stockout demand forecasting.
 
 Usage (from backend/):
     .\.venv\Scripts\python.exe -m scripts.train_stockout_model

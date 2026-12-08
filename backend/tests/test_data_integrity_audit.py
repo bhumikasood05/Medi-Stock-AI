@@ -17,7 +17,7 @@ from app.models import ConsumptionLog, Facility, InventoryBatch, Medicine
 from app.services import copilot_service
 from app.services.expiry_service import analyze_expiry_batches
 from app.services.redistribution_service import compute_redistribution_recommendations
-from app.services.stockout_service import _classify_stockout_risk
+from app.services.stockout_service import _classify_stockout_risk, compute_stockout_predictions
 
 
 @pytest.fixture()
@@ -133,6 +133,87 @@ def test_expiry_excludes_consumption_logs_after_reference_date(
     assert items[0].historical_daily_consumption == 2.0
     assert items[0].projected_consumable_before_expiry == 20
     assert items[0].projected_wastage_units == 80
+
+
+def test_stockout_excludes_consumption_logs_after_reference_date(
+    db_and_client: tuple[Session, TestClient],
+) -> None:
+    """ML stockout predictions must ignore consumption logs strictly after reference_date."""
+    db, _ = db_and_client
+    ref = date(2026, 12, 8)
+    fac = Facility(
+        code="PHC-STK",
+        name="Stockout Boundary PHC",
+        facility_type="PHC",
+        district="North",
+        latitude=18.5,
+        longitude=73.8,
+        has_cold_chain=True,
+        is_simulated=True,
+    )
+    med = Medicine(
+        sku="MED-STK-1",
+        name="Stockout Boundary Med",
+        category="Antibiotic",
+        unit="tablets",
+        requires_cold_chain=False,
+        unit_cost_usd=1.0,
+        criticality_level="HIGH",
+        is_simulated=True,
+    )
+    db.add_all([fac, med])
+    db.flush()
+
+    db.add(
+        InventoryBatch(
+            facility_id=fac.id,
+            medicine_id=med.id,
+            batch_number="STK-REF-1",
+            quantity_on_hand=100,
+            received_date=ref - timedelta(days=30),
+            expiry_date=ref + timedelta(days=90),
+            status="ACTIVE",
+            is_simulated=True,
+        )
+    )
+    for offset in range(1, 11):
+        db.add(
+            ConsumptionLog(
+                facility_id=fac.id,
+                medicine_id=med.id,
+                log_date=ref - timedelta(days=offset),
+                quantity_consumed=5,
+                patient_visits=8,
+                is_simulated=True,
+            )
+        )
+    db.commit()
+
+    baseline = compute_stockout_predictions(
+        db, facility_id=fac.id, medicine_id=med.id, reference_date=ref
+    )
+    assert len(baseline) == 1
+
+    # Add extreme future log strictly after reference_date
+    db.add(
+        ConsumptionLog(
+            facility_id=fac.id,
+            medicine_id=med.id,
+            log_date=ref + timedelta(days=4),
+            quantity_consumed=5000,
+            patient_visits=5000,
+            is_simulated=True,
+        )
+    )
+    db.commit()
+
+    after_future = compute_stockout_predictions(
+        db, facility_id=fac.id, medicine_id=med.id, reference_date=ref
+    )
+    assert len(after_future) == 1
+    assert after_future[0].predicted_daily_consumption == baseline[0].predicted_daily_consumption
+    assert after_future[0].avg_daily_consumption_30d == baseline[0].avg_daily_consumption_30d
+    assert after_future[0].history_days_count == baseline[0].history_days_count
 
 
 def test_redistribution_filtered_view_matches_global_non_overlapping_allocation(

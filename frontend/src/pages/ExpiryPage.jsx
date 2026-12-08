@@ -148,7 +148,7 @@ export default function ExpiryPage() {
 
       <div className="card">
         <div className="card-header toolbar">
-          <h3 className="card-title">Configurable Expiry Windows & Filters</h3>
+          <h2 className="card-title">Configurable Expiry Windows & Filters</h2>
           <div className="toolbar">
             <label className="filter-label">
               Critical (days):
@@ -216,7 +216,7 @@ export default function ExpiryPage() {
             </select>
 
             <button className="btn" type="button" onClick={() => loadExpiryData()} disabled={loading}>
-              <RefreshCw size={14} />
+              <RefreshCw size={14} aria-hidden="true" />
               <span>{loading ? "Loading..." : "Refresh"}</span>
             </button>
           </div>
@@ -225,14 +225,14 @@ export default function ExpiryPage() {
 
       <div className="card">
         <div className="card-header">
-          <h3 className="card-title">Stock Value vs. Projected Wastage by Expiry Window</h3>
+          <h2 className="card-title">Stock Value vs. Projected Wastage by Expiry Window</h2>
         </div>
         <ExpiryHorizonChart buckets={summary?.buckets} />
       </div>
 
       <div className="card">
         <div className="card-header">
-          <h3 className="card-title">FEFO-Prioritized Batch Risk Queue ({batches.length})</h3>
+          <h2 className="card-title">FEFO-Prioritized Batch Risk Queue ({batches.length})</h2>
           <span className="badge badge--warning">Simulated Data</span>
         </div>
 

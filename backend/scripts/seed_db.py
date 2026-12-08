@@ -1,4 +1,4 @@
-"""Standalone CLI script to idempotently seed simulated MediStock AI data.
+r"""Standalone CLI script to idempotently seed simulated MediStock AI data.
 
 Usage (from backend/):
     .\.venv\Scripts\python.exe -m scripts.seed_db

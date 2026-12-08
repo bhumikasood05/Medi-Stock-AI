@@ -115,7 +115,7 @@ export default function InventoryPage() {
 
       <div className="card">
         <div className="card-header toolbar">
-          <h3 className="card-title">Batch Inventory Explorer</h3>
+          <h2 className="card-title">Batch Inventory Explorer</h2>
           <div className="toolbar">
             <select
               className="select-input"
@@ -137,7 +137,7 @@ export default function InventoryPage() {
               onClick={() => loadData()}
               disabled={loading}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} aria-hidden="true" />
               <span>{loading ? "Loading..." : "Refresh"}</span>
             </button>
 
@@ -147,7 +147,7 @@ export default function InventoryPage() {
               onClick={handleSeed}
               disabled={seeding}
             >
-              <Database size={14} />
+              <Database size={14} aria-hidden="true" />
               <span>{seeding ? "Seeding..." : "Seed Simulated Data"}</span>
             </button>
           </div>

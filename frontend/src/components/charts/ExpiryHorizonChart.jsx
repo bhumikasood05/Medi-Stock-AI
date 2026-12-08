@@ -38,7 +38,11 @@ export default function ExpiryHorizonChart({ buckets }) {
   }
 
   return (
-    <div className="chart-box">
+    <div
+      className="chart-box"
+      role="img"
+      aria-label="Bar chart comparing stock value at risk and projected expiry wastage across expiry horizon windows"
+    >
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 20, left: 4, bottom: 8 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#d9e2ec" />

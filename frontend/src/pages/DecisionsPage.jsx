@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, RefreshCw, X } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 import {
   fetchDecisionActions,
@@ -10,6 +10,10 @@ import {
   submitDecisionAction,
 } from "../api/client";
 import StateBanner from "../components/common/StateBanner";
+import AuditLogTabPanel from "../components/decisions/AuditLogTabPanel";
+import DecisionDetailPanel from "../components/decisions/DecisionDetailPanel";
+import ProcurementTabPanel from "../components/decisions/ProcurementTabPanel";
+import RedistributionTabPanel from "../components/decisions/RedistributionTabPanel";
 import {
   getSliceCountBadge,
   isAbortError,
@@ -18,18 +22,23 @@ import {
   normalizeRedistributionResponse,
 } from "../utils/decisionHelpers";
 
-const URGENCY_BADGE = {
-  Critical: "badge badge--danger",
-  High: "badge badge--warning",
-  Medium: "badge badge--neutral",
-  Low: "badge badge--success",
-};
+const INITIAL_SLICE = { data: null, loading: true, error: "" };
 
-const DECISION_BADGE = {
-  RECOMMENDED: "badge badge--neutral",
-  APPROVED: "badge badge--success",
-  REJECTED: "badge badge--danger",
-};
+async function loadSliceState(setter, fetcher, normalizer, fallbackError, signal) {
+  setter((prev) => ({ ...prev, loading: true, error: "" }));
+  try {
+    const payload = await fetcher(signal);
+    if (signal?.aborted) return;
+    setter({ data: normalizer(payload), loading: false, error: "" });
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) return;
+    setter((prev) => ({
+      data: prev.data,
+      loading: false,
+      error: err.message || fallbackError,
+    }));
+  }
+}
 
 export default function DecisionsPage({ initialTab = "redistribution" }) {
   const [activeTab, setActiveTab] = useState(initialTab);
@@ -37,21 +46,9 @@ export default function DecisionsPage({ initialTab = "redistribution" }) {
   const [medicines, setMedicines] = useState([]);
   const [filterError, setFilterError] = useState("");
 
-  const [redistState, setRedistState] = useState({
-    data: null,
-    loading: true,
-    error: "",
-  });
-  const [procState, setProcState] = useState({
-    data: null,
-    loading: true,
-    error: "",
-  });
-  const [actionsState, setActionsState] = useState({
-    data: null,
-    loading: true,
-    error: "",
-  });
+  const [redistState, setRedistState] = useState(INITIAL_SLICE);
+  const [procState, setProcState] = useState(INITIAL_SLICE);
+  const [actionsState, setActionsState] = useState(INITIAL_SLICE);
 
   const [medicineFilter, setMedicineFilter] = useState("");
   const [facilityFilter, setFacilityFilter] = useState("");
@@ -66,114 +63,80 @@ export default function DecisionsPage({ initialTab = "redistribution" }) {
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  // Load reference dropdown lists independently once on mount.
   useEffect(() => {
     const controller = new AbortController();
     Promise.allSettled([
       fetchFacilities({ limit: 50, signal: controller.signal }),
       fetchMedicines({ limit: 50, signal: controller.signal }),
-    ]).then(([facOutcome, medOutcome]) => {
-      if (controller.signal.aborted) return;
-      if (facOutcome.status === "fulfilled") {
-        setFacilities(facOutcome.value.items || []);
-      }
-      if (medOutcome.status === "fulfilled") {
-        setMedicines(medOutcome.value.items || []);
-      }
-      if (
-        facOutcome.status === "rejected" &&
-        !isAbortError(facOutcome.reason)
-      ) {
-        setFilterError(facOutcome.reason?.message || "Failed to load facilities.");
-      } else if (
-        medOutcome.status === "rejected" &&
-        !isAbortError(medOutcome.reason)
-      ) {
-        setFilterError(medOutcome.reason?.message || "Failed to load medicines.");
-      } else {
-        setFilterError("");
-      }
-    });
-
+    ])
+      .then(([facOutcome, medOutcome]) => {
+        if (controller.signal.aborted) return;
+        if (facOutcome.status === "fulfilled") setFacilities(facOutcome.value.items || []);
+        if (medOutcome.status === "fulfilled") setMedicines(medOutcome.value.items || []);
+        if (facOutcome.status === "rejected" && !isAbortError(facOutcome.reason)) {
+          setFilterError(facOutcome.reason?.message || "Failed to load facilities.");
+        } else if (medOutcome.status === "rejected" && !isAbortError(medOutcome.reason)) {
+          setFilterError(medOutcome.reason?.message || "Failed to load medicines.");
+        } else {
+          setFilterError("");
+        }
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          setFilterError(err?.message || "Failed to load Decision Center filters.");
+        }
+      });
     return () => controller.abort();
   }, []);
 
   const loadRedistribution = useCallback(
-    async (signal) => {
-      setRedistState((prev) => ({ ...prev, loading: true, error: "" }));
-      try {
-        const payload = await fetchRedistributionRecommendations({
-          limit: 100,
-          medicineId: medicineFilter,
-          urgency: urgencyFilter,
-          signal,
-        });
-        if (signal?.aborted) return;
-        setRedistState({
-          data: normalizeRedistributionResponse(payload),
-          loading: false,
-          error: "",
-        });
-      } catch (err) {
-        if (isAbortError(err) || signal?.aborted) return;
-        setRedistState((prev) => ({
-          data: prev.data,
-          loading: false,
-          error: err.message || "Failed to load redistribution recommendations.",
-        }));
-      }
-    },
+    (signal) =>
+      loadSliceState(
+        setRedistState,
+        (sig) =>
+          fetchRedistributionRecommendations({
+            limit: 100,
+            medicineId: medicineFilter,
+            urgency: urgencyFilter,
+            signal: sig,
+          }),
+        normalizeRedistributionResponse,
+        "Failed to load redistribution recommendations.",
+        signal
+      ),
     [medicineFilter, urgencyFilter]
   );
 
   const loadProcurement = useCallback(
-    async (signal) => {
-      setProcState((prev) => ({ ...prev, loading: true, error: "" }));
-      try {
-        const payload = await fetchProcurementRecommendations({
-          limit: 100,
-          facilityId: facilityFilter,
-          medicineId: medicineFilter,
-          urgency: urgencyFilter,
-          signal,
-        });
-        if (signal?.aborted) return;
-        setProcState({
-          data: normalizeProcurementResponse(payload),
-          loading: false,
-          error: "",
-        });
-      } catch (err) {
-        if (isAbortError(err) || signal?.aborted) return;
-        setProcState((prev) => ({
-          data: prev.data,
-          loading: false,
-          error: err.message || "Failed to load procurement recommendations.",
-        }));
-      }
-    },
+    (signal) =>
+      loadSliceState(
+        setProcState,
+        (sig) =>
+          fetchProcurementRecommendations({
+            limit: 100,
+            facilityId: facilityFilter,
+            medicineId: medicineFilter,
+            urgency: urgencyFilter,
+            signal: sig,
+          }),
+        normalizeProcurementResponse,
+        "Failed to load procurement recommendations.",
+        signal
+      ),
     [facilityFilter, medicineFilter, urgencyFilter]
   );
 
-  const loadActions = useCallback(async (signal) => {
-    setActionsState((prev) => ({ ...prev, loading: true, error: "" }));
-    try {
-      const payload = await fetchDecisionActions({ limit: 100, signal });
-      if (signal?.aborted) return;
-      setActionsState({
-        data: normalizeActionsResponse(payload),
-        loading: false,
-        error: "",
-      });
-    } catch (err) {
-      if (isAbortError(err) || signal?.aborted) return;
-      setActionsState((prev) => ({
-        data: prev.data,
-        loading: false,
-        error: err.message || "Failed to load logged decision audit trail.",
-      }));
-    }
-  }, []);
+  const loadActions = useCallback(
+    (signal) =>
+      loadSliceState(
+        setActionsState,
+        (sig) => fetchDecisionActions({ limit: 100, signal: sig }),
+        normalizeActionsResponse,
+        "Failed to load logged decision audit trail.",
+        signal
+      ),
+    []
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -195,14 +158,19 @@ export default function DecisionsPage({ initialTab = "redistribution" }) {
 
   const handleRefreshAll = () => {
     setActionError("");
-    loadRedistribution();
-    loadProcurement();
-    loadActions();
+    Promise.allSettled([
+      loadRedistribution(),
+      loadProcurement(),
+      loadActions(),
+    ]).catch((err) => {
+      if (!isAbortError(err)) {
+        setActionError(err?.message || "Failed to refresh Decision Center data.");
+      }
+    });
   };
 
   const handleDecision = async (type, item, decision) => {
-    const recId = item.recommendation_id;
-    setSubmittingId(recId);
+    setSubmittingId(item.recommendation_id);
     setActionError("");
     setActionNotice("");
 
@@ -247,9 +215,12 @@ export default function DecisionsPage({ initialTab = "redistribution" }) {
   const redistItems = redistState.data?.items || [];
   const procItems = procState.data?.items || [];
   const actionItems = actionsState.data?.items || [];
+  const anyLoading = redistState.loading || procState.loading || actionsState.loading;
 
-  const anyLoading =
-    redistState.loading || procState.loading || actionsState.loading;
+  const switchTab = (tab) => {
+    setActiveTab(tab);
+    setSelectedDetail(null);
+  };
 
   return (
     <>
@@ -328,45 +299,39 @@ export default function DecisionsPage({ initialTab = "redistribution" }) {
 
       <div className="card">
         <div className="card-header toolbar">
-          <div className="tab-bar" role="tablist">
+          <div className="tab-bar" role="tablist" aria-label="Decision Center views">
             <button
               type="button"
               role="tab"
+              id="tab-redistribution"
+              aria-controls="panel-redistribution"
               aria-selected={activeTab === "redistribution"}
               className={`tab-btn ${activeTab === "redistribution" ? "active" : ""}`}
-              onClick={() => {
-                setActiveTab("redistribution");
-                setSelectedDetail(null);
-              }}
+              onClick={() => switchTab("redistribution")}
             >
-              Redistribution (
-              {getSliceCountBadge(redistState, redistState.data?.total ?? 0)})
+              Redistribution ({getSliceCountBadge(redistState, redistState.data?.total ?? 0)})
             </button>
             <button
               type="button"
               role="tab"
+              id="tab-procurement"
+              aria-controls="panel-procurement"
               aria-selected={activeTab === "procurement"}
               className={`tab-btn ${activeTab === "procurement" ? "active" : ""}`}
-              onClick={() => {
-                setActiveTab("procurement");
-                setSelectedDetail(null);
-              }}
+              onClick={() => switchTab("procurement")}
             >
-              Procurement (
-              {getSliceCountBadge(procState, procState.data?.total ?? 0)})
+              Procurement ({getSliceCountBadge(procState, procState.data?.total ?? 0)})
             </button>
             <button
               type="button"
               role="tab"
+              id="tab-audit"
+              aria-controls="panel-audit"
               aria-selected={activeTab === "audit"}
               className={`tab-btn ${activeTab === "audit" ? "active" : ""}`}
-              onClick={() => {
-                setActiveTab("audit");
-                setSelectedDetail(null);
-              }}
+              onClick={() => switchTab("audit")}
             >
-              Decision Audit Log (
-              {getSliceCountBadge(actionsState, actionsState.data?.total ?? 0)})
+              Decision Audit Log ({getSliceCountBadge(actionsState, actionsState.data?.total ?? 0)})
             </button>
           </div>
 
@@ -423,423 +388,39 @@ export default function DecisionsPage({ initialTab = "redistribution" }) {
               onClick={handleRefreshAll}
               disabled={anyLoading}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} aria-hidden="true" />
               <span>{anyLoading ? "Refreshing..." : "Refresh"}</span>
             </button>
           </div>
         </div>
       </div>
 
-      {selectedDetail && (
-        <div className="card explanation-box">
-          <div className="card-header">
-            <h3 className="card-title">{selectedDetail.title}</h3>
-            <span className={DECISION_BADGE[selectedDetail.status]}>
-              {selectedDetail.status}
-              {selectedDetail.actionId ? ` (#${selectedDetail.actionId})` : ""}
-            </span>
-          </div>
-          <p
-            className="card-muted"
-            style={{ color: "var(--color-text-primary)", fontWeight: 500 }}
-          >
-            {selectedDetail.reason}
-          </p>
-          <ul className="explanation-list">
-            {selectedDetail.breakdown.map((line, idx) => (
-              <li key={idx}>{line}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <DecisionDetailPanel detail={selectedDetail} />
 
       {activeTab === "redistribution" && (
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              FEFO-Aware Redistribution Recommendations
-            </h3>
-            <span className="card-muted">
-              Click any row to inspect calculation breakdown
-            </span>
-          </div>
-
-          {redistState.error && (
-            <StateBanner
-              variant="danger"
-              title="Redistribution Load Error"
-              message={redistState.error}
-            />
-          )}
-
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Source -&gt; Destination</th>
-                  <th scope="col">Medicine</th>
-                  <th scope="col">FEFO Batch (Expiry)</th>
-                  <th scope="col">Qty</th>
-                  <th scope="col">Runway Impact</th>
-                  <th scope="col">Distance / Transit</th>
-                  <th scope="col">Urgency</th>
-                  <th scope="col">Decision Status</th>
-                  <th scope="col">Review Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {redistState.loading && redistItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="card-muted">
-                      Evaluating FEFO transfer options...
-                    </td>
-                  </tr>
-                ) : redistState.error && redistItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="card-muted">
-                      Unable to load redistribution recommendations. Click Refresh to retry.
-                    </td>
-                  </tr>
-                ) : redistItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="card-muted">
-                      No eligible redistribution transfers match the current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  redistItems.map((item) => {
-                    const selectRedist = () =>
-                      setSelectedDetail({
-                        id: item.recommendation_id,
-                        title: `Transfer Plan: ${item.source_facility_code} → ${item.destination_facility_code} (${item.medicine_name})`,
-                        reason: item.reason,
-                        breakdown: item.calculation_breakdown,
-                        status: item.decision_status,
-                        actionId: item.logged_action_id,
-                      });
-                    return (
-                    <tr
-                      key={item.recommendation_id}
-                      tabIndex={0}
-                      aria-label={`Inspect transfer ${item.source_facility_code} to ${item.destination_facility_code} for ${item.medicine_name}`}
-                      className={`clickable-row ${
-                        selectedDetail?.id === item.recommendation_id
-                          ? "is-selected"
-                          : ""
-                      }`}
-                      onClick={selectRedist}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          selectRedist();
-                        }
-                      }}
-                    >
-                      <td>
-                        <strong>{item.source_facility_code}</strong> →{" "}
-                        <strong>{item.destination_facility_code}</strong>
-                      </td>
-                      <td>{item.medicine_name}</td>
-                      <td className="mono">
-                        {item.batch_number} ({item.days_until_expiry}d)
-                      </td>
-                      <td className="mono">
-                        {item.recommended_quantity} {item.medicine_unit}
-                      </td>
-                      <td className="mono">
-                        {item.recipient_days_remaining_before ?? 0}d →{" "}
-                        {item.recipient_days_remaining_after}d
-                      </td>
-                      <td className="mono">
-                        {item.distance_km} km ({item.estimated_transit_days}d)
-                      </td>
-                      <td>
-                        <span className={URGENCY_BADGE[item.urgency]}>
-                          {item.urgency}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={DECISION_BADGE[item.decision_status]}>
-                          {item.decision_status}
-                          {item.logged_action_id ? ` #${item.logged_action_id}` : ""}
-                        </span>
-                      </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <div className="action-btn-group">
-                          <button
-                            type="button"
-                            className="btn btn--approve"
-                            disabled={
-                              submittingId === item.recommendation_id ||
-                              item.decision_status === "APPROVED"
-                            }
-                            onClick={() =>
-                              handleDecision("REDISTRIBUTION", item, "APPROVED")
-                            }
-                          >
-                            <Check size={13} />
-                            <span>Approve</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--reject"
-                            disabled={
-                              submittingId === item.recommendation_id ||
-                              item.decision_status === "REJECTED"
-                            }
-                            onClick={() =>
-                              handleDecision("REDISTRIBUTION", item, "REJECTED")
-                            }
-                          >
-                            <X size={13} />
-                            <span>Reject</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <RedistributionTabPanel
+          state={redistState}
+          items={redistItems}
+          selectedDetailId={selectedDetail?.id}
+          submittingId={submittingId}
+          onSelectDetail={setSelectedDetail}
+          onDecision={handleDecision}
+        />
       )}
 
       {activeTab === "procurement" && (
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Intelligent Procurement Priorities</h3>
-            <span className="card-muted">
-              Click any row to inspect safety stock &amp; order math
-            </span>
-          </div>
-
-          {procState.error && (
-            <StateBanner
-              variant="danger"
-              title="Procurement Load Error"
-              message={procState.error}
-            />
-          )}
-
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Facility</th>
-                  <th scope="col">Medicine</th>
-                  <th scope="col">Usable / Reorder Pt</th>
-                  <th scope="col">Supplier (Lead Time)</th>
-                  <th scope="col">Order Qty</th>
-                  <th scope="col">Est. Cost</th>
-                  <th scope="col">Order By</th>
-                  <th scope="col">Urgency</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Review Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {procState.loading && procItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="card-muted">
-                      Calculating procurement needs...
-                    </td>
-                  </tr>
-                ) : procState.error && procItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="card-muted">
-                      Unable to load procurement recommendations. Click Refresh to retry.
-                    </td>
-                  </tr>
-                ) : procItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="card-muted">
-                      No procurement recommendations needed for current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  procItems.map((item) => {
-                    const selectProc = () =>
-                      setSelectedDetail({
-                        id: item.recommendation_id,
-                        title: `Procurement Plan: ${item.facility_code} — ${item.medicine_name}`,
-                        reason: item.reason,
-                        breakdown: item.calculation_breakdown,
-                        status: item.decision_status,
-                        actionId: item.logged_action_id,
-                      });
-                    return (
-                    <tr
-                      key={item.recommendation_id}
-                      tabIndex={0}
-                      aria-label={`Inspect procurement for ${item.facility_code} ${item.medicine_name}`}
-                      className={`clickable-row ${
-                        selectedDetail?.id === item.recommendation_id
-                          ? "is-selected"
-                          : ""
-                      }`}
-                      onClick={selectProc}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          selectProc();
-                        }
-                      }}
-                    >
-                      <td>
-                        <strong>{item.facility_code}</strong>
-                      </td>
-                      <td>{item.medicine_name}</td>
-                      <td className="mono">
-                        {item.usable_stock} / {item.reorder_point_units}
-                      </td>
-                      <td>
-                        {item.supplier_name.replace(" (Simulated)", "")} (
-                        {item.lead_time_days}d)
-                      </td>
-                      <td className="mono">
-                        <strong>
-                          {item.recommended_order_quantity} {item.medicine_unit}
-                        </strong>
-                      </td>
-                      <td className="mono">
-                        ${(Number(item.estimated_cost_usd) || 0).toFixed(2)}
-                      </td>
-                      <td className="mono">{item.order_by_date || "N/A"}</td>
-                      <td>
-                        <span className={URGENCY_BADGE[item.urgency]}>
-                          {item.urgency}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={DECISION_BADGE[item.decision_status]}>
-                          {item.decision_status}
-                          {item.logged_action_id ? ` #${item.logged_action_id}` : ""}
-                        </span>
-                      </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <div className="action-btn-group">
-                          <button
-                            type="button"
-                            className="btn btn--approve"
-                            disabled={
-                              submittingId === item.recommendation_id ||
-                              item.decision_status === "APPROVED"
-                            }
-                            onClick={() =>
-                              handleDecision("PROCUREMENT", item, "APPROVED")
-                            }
-                          >
-                            <Check size={13} />
-                            <span>Approve</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--reject"
-                            disabled={
-                              submittingId === item.recommendation_id ||
-                              item.decision_status === "REJECTED"
-                            }
-                            onClick={() =>
-                              handleDecision("PROCUREMENT", item, "REJECTED")
-                            }
-                          >
-                            <X size={13} />
-                            <span>Reject</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <ProcurementTabPanel
+          state={procState}
+          items={procItems}
+          selectedDetailId={selectedDetail?.id}
+          submittingId={submittingId}
+          onSelectDetail={setSelectedDetail}
+          onDecision={handleDecision}
+        />
       )}
 
       {activeTab === "audit" && (
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              Logged Decisions Audit Trail (action_logs)
-            </h3>
-            <span className="badge badge--warning">
-              Simulated — No Stock Auto-Modified
-            </span>
-          </div>
-
-          {actionsState.error && (
-            <StateBanner
-              variant="danger"
-              title="Audit Log Load Error"
-              message={actionsState.error}
-            />
-          )}
-
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">ID</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Source -&gt; Target</th>
-                  <th scope="col">Medicine</th>
-                  <th scope="col">Quantity</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Rationale</th>
-                </tr>
-              </thead>
-              <tbody>
-                {actionsState.loading && actionItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="card-muted">
-                      Loading logged decisions...
-                    </td>
-                  </tr>
-                ) : actionsState.error && actionItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="card-muted">
-                      Unable to load decision audit log. Click Refresh to retry.
-                    </td>
-                  </tr>
-                ) : actionItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="card-muted">
-                      No decisions logged yet. Approve or reject a recommendation to record an audit entry.
-                    </td>
-                  </tr>
-                ) : (
-                  actionItems.map((act) => (
-                    <tr key={act.id}>
-                      <td className="mono">#{act.id}</td>
-                      <td className="mono">{act.action_type}</td>
-                      <td>
-                        {act.source_facility_code
-                          ? `${act.source_facility_code} → ${act.target_facility_code}`
-                          : act.target_facility_code}
-                      </td>
-                      <td>{act.medicine_name}</td>
-                      <td className="mono">
-                        {act.quantity} {act.medicine_unit}
-                      </td>
-                      <td>
-                        <span className={DECISION_BADGE[act.status]}>
-                          {act.status}
-                        </span>
-                      </td>
-                      <td style={{ whiteSpace: "normal", minWidth: "260px" }}>
-                        {act.rationale}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <AuditLogTabPanel state={actionsState} items={actionItems} />
       )}
     </>
   );

@@ -108,13 +108,21 @@ export default function StockoutPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    loadAll(controller.signal);
+    loadAll(controller.signal).catch((err) => {
+      if (!isAbortError(err) && !controller.signal.aborted) {
+        setError(err?.message || "Failed to load stockout predictions.");
+      }
+    });
     return () => controller.abort();
   }, [loadAll]);
 
-  const handleSelectRow = async (row) => {
+  const handleSelectRow = (row) => {
     setSelectedRow(row);
-    await loadTrendForSelection(row);
+    loadTrendForSelection(row).catch((err) => {
+      if (!isAbortError(err)) {
+        setError(err?.message || "Failed to load facility consumption trend.");
+      }
+    });
   };
 
   const selectedModelMetrics = evaluation?.models_compared?.find(
@@ -179,7 +187,7 @@ export default function StockoutPage() {
 
       <div className="card">
         <div className="card-header toolbar">
-          <h3 className="card-title">Filters & Controls</h3>
+          <h2 className="card-title">Filters & Controls</h2>
           <div className="toolbar">
             <select
               className="select-input"
@@ -222,8 +230,19 @@ export default function StockoutPage() {
               <option value="Low">Low</option>
             </select>
 
-            <button className="btn" type="button" onClick={() => loadAll()} disabled={loading}>
-              <RefreshCw size={14} />
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                loadAll().catch((err) => {
+                  if (!isAbortError(err)) {
+                    setError(err?.message || "Failed to refresh stockout predictions.");
+                  }
+                });
+              }}
+              disabled={loading}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
               <span>{loading ? "Loading..." : "Refresh"}</span>
             </button>
           </div>
@@ -233,17 +252,17 @@ export default function StockoutPage() {
       <div className="two-col-grid">
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title">Shortest Stockout Runways (Days Remaining)</h3>
+            <h2 className="card-title">Shortest Stockout Runways (Days Remaining)</h2>
           </div>
           <StockoutRunwayChart predictions={predictions} />
         </div>
 
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title">
+            <h2 className="card-title">
               30-Day Consumption Trend
               {selectedRow ? ` — ${selectedRow.facility_code} (${selectedRow.medicine_sku})` : ""}
-            </h3>
+            </h2>
           </div>
           <ConsumptionTrendChart
             data={trendData}
@@ -255,9 +274,9 @@ export default function StockoutPage() {
       {selectedRow && (
         <div className="card explanation-box">
           <div className="card-header">
-            <h3 className="card-title">
+            <h2 className="card-title">
               Prediction Explanation: {selectedRow.facility_name} — {selectedRow.medicine_name}
-            </h3>
+            </h2>
             <span className={RISK_BADGE_MAP[selectedRow.risk_level]}>
               {selectedRow.risk_level} Risk
             </span>
@@ -275,9 +294,9 @@ export default function StockoutPage() {
 
       <div className="card">
         <div className="card-header">
-          <h3 className="card-title">
+          <h2 className="card-title">
             Facility-Medicine Stockout Predictions ({predictions.length})
-          </h3>
+          </h2>
           <span className="card-muted">Click any row to view its consumption trend and factors</span>
         </div>
 
@@ -359,16 +378,16 @@ export default function StockoutPage() {
         <div className="two-col-grid">
           <div className="card">
             <div className="card-header">
-              <h3 className="card-title">
+              <h2 className="card-title">
                 Actual vs. Predicted Daily Demand (Held-Out Test Split)
-              </h3>
+              </h2>
             </div>
             <ActualVsPredictedChart data={evaluation.test_daily_actual_vs_predicted} />
           </div>
 
           <div className="card">
             <div className="card-header">
-              <h3 className="card-title">Chronological Model Evaluation</h3>
+              <h2 className="card-title">Chronological Model Evaluation</h2>
               <span className="badge badge--warning">Simulated Data</span>
             </div>
             <p className="card-muted" style={{ marginBottom: "10px" }}>

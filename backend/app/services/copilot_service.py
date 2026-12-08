@@ -40,7 +40,7 @@ SAFETY_NOTICE = (
 )
 VERIFICATION_PROMPT = (
     "Please verify all quantities, expiry dates, and cold-chain constraints in the "
-    "Decision Center (/decisions) before approving any redistribution or procurement action."
+    "Decision Center (/redistribution) before approving any redistribution or procurement action."
 )
 
 CLINICAL_PATTERNS = [
@@ -76,7 +76,7 @@ def _check_safety_guard(question: str) -> Optional[Tuple[str, str]]:
             return (
                 "I operate in read-only decision-support mode and cannot automatically approve "
                 "transfers, place procurement orders, or modify inventory batches through chat. "
-                "Please review and record approvals manually in the Decision Center (/decisions).",
+                "Please review and record approvals manually in the Decision Center (/redistribution).",
                 "Blocked automated mutation/approval request.",
             )
     return None
@@ -191,120 +191,137 @@ def _evidence_from_procurement(p) -> CopilotEvidenceItem:
     )
 
 
-def _synthesize_local_answer(
+def _answer_top_priorities(
+    ctx: GroundedSupplyContext,
+) -> Tuple[str, List[str], List[CopilotEvidenceItem], List[str]]:
+    """Synthesize top urgent actions across expiry, redistribution, and procurement."""
+    top_red = ctx.redistribution_plans[:3]
+    top_proc = ctx.procurement_plans[:2]
+    exp_items = [
+        b for b in ctx.expiry_batches if b.expiry_category in {"EXPIRED", "CRITICAL_EXPIRY"}
+    ][:1]
+    evidence = (
+        [_evidence_from_expiry(b) for b in exp_items]
+        + [_evidence_from_redistribution(r) for r in top_red]
+        + [_evidence_from_procurement(p) for p in top_proc]
+    )[:5]
+    apis = sorted({e.supporting_api for e in evidence}) or ["/api/v1/predictions/stockout"]
+    if not evidence:
+        return (
+            "No urgent stockout, expiry, redistribution, or procurement actions were found in the current scope.",
+            ["All evaluated simulated items are currently within healthy thresholds."],
+            [],
+            ["/api/v1/predictions/stockout"],
+        )
+    summary = [
+        f"Stockout overview (simulated): {ctx.stockout_risk_counts.get('Critical', 0)} Critical and {ctx.stockout_risk_counts.get('High', 0)} High risk facility-medicine pairs.",
+        f"Expiry overview: {ctx.expiry_summary.expired_batches_count} expired batch(es) and {ctx.expiry_summary.expiring_within_critical_count} within 30d (${ctx.expiry_summary.total_value_at_risk_usd:.2f} at risk).",
+        f"Actionable options: {len(ctx.redistribution_plans)} FEFO redistribution plans and {len(ctx.procurement_plans)} procurement priorities.",
+    ]
+    answer = (
+        f"Based on simulated MediStock AI data as of {ctx.reference_date}, the top urgent priorities combine "
+        f"quarantining expired stock, executing FEFO transfers to Critical clinics, and ordering lead-time-sensitive items. "
+        f"See the {len(evidence)} highest-priority grounded actions below."
+    )
+    return answer, summary, evidence, apis
+
+
+def _answer_redistribution(
     question: str,
     ctx: GroundedSupplyContext,
-    history_text: str = "",
 ) -> Tuple[str, List[str], List[CopilotEvidenceItem], List[str]]:
-    """Deterministically answer supply-chain questions using live Stage 1-4 data."""
-    q = f"{question} {history_text}".lower() if len(question.split()) <= 5 else question.lower()
-
-    if any(k in q for k in ["top five", "top 5", "urgent action", "what should", "priorit", "overview", "summary"]):
-        top_red = ctx.redistribution_plans[:3]
-        top_proc = ctx.procurement_plans[:2]
-        exp_items = [b for b in ctx.expiry_batches if b.expiry_category in {"EXPIRED", "CRITICAL_EXPIRY"}][:1]
-        evidence = (
-            [_evidence_from_expiry(b) for b in exp_items]
-            + [_evidence_from_redistribution(r) for r in top_red]
-            + [_evidence_from_procurement(p) for p in top_proc]
-        )[:5]
-        apis = sorted({e.supporting_api for e in evidence}) or ["/api/v1/predictions/stockout"]
-        if not evidence:
-            return (
-                "No urgent stockout, expiry, redistribution, or procurement actions were found in the current scope.",
-                ["All evaluated simulated items are currently within healthy thresholds."],
-                [],
-                ["/api/v1/predictions/stockout"],
-            )
-        summary = [
-            f"Stockout overview (simulated): {ctx.stockout_risk_counts.get('Critical', 0)} Critical and {ctx.stockout_risk_counts.get('High', 0)} High risk facility-medicine pairs.",
-            f"Expiry overview: {ctx.expiry_summary.expired_batches_count} expired batch(es) and {ctx.expiry_summary.expiring_within_critical_count} within 30d (${ctx.expiry_summary.total_value_at_risk_usd:.2f} at risk).",
-            f"Actionable options: {len(ctx.redistribution_plans)} FEFO redistribution plans and {len(ctx.procurement_plans)} procurement priorities.",
-        ]
-        answer = (
-            f"Based on simulated MediStock AI data as of {ctx.reference_date}, the top urgent priorities combine "
-            f"quarantining expired stock, executing FEFO transfers to Critical clinics, and ordering lead-time-sensitive items. "
-            f"See the {len(evidence)} highest-priority grounded actions below."
+    """Synthesize grounded explanation for FEFO redistribution recommendations."""
+    filtered = _filter_by_question_entities(
+        ctx.redistribution_plans,
+        question,
+        facility_attr="destination_facility_name",
+        code_attr="destination_facility_code",
+    )
+    top = filtered[:5]
+    if not top:
+        return (
+            "No eligible FEFO-compliant and cold-chain-compatible redistribution transfers match your current scope.",
+            ["Check donor safety stock (14d), cold-chain capability, or procurement priorities."],
+            [],
+            ["/api/v1/decisions/redistribution"],
         )
-        return answer, summary, evidence, apis
+    evidence = [_evidence_from_redistribution(r) for r in top]
+    beneficiaries = sorted({f"{r.destination_facility_code} ({r.destination_facility_name})" for r in top})
+    donors = sorted({f"{r.source_facility_code} ({r.source_facility_name})" for r in top})
+    summary = [
+        f"{len(ctx.redistribution_plans)} FEFO transfer plans identified ({sum(r.recommended_quantity for r in ctx.redistribution_plans)} total simulated units).",
+        f"Surplus donors: {', '.join(donors)}.",
+        f"Shortage beneficiaries: {', '.join(beneficiaries)}.",
+        "Every match enforces donor 14-day safety stock, cold-chain compatibility, and >=14-day post-transit shelf life.",
+    ]
+    answer = (
+        f"Redistribution is recommended because surplus hubs ({', '.join(donors)}) hold stock above their 14-day safety buffer "
+        f"while shortage facilities ({', '.join(beneficiaries)}) face Critical/High stockout risk. "
+        f"FEFO selects the earliest viable batches first to prevent expiry wastage."
+    )
+    return answer, summary, evidence, ["/api/v1/decisions/redistribution"]
 
-    if any(k in q for k in ["redistribut", "transfer", "surplus", "benefit", "donor", "why"]):
-        filtered = _filter_by_question_entities(
-            ctx.redistribution_plans,
-            question,
-            facility_attr="destination_facility_name",
-            code_attr="destination_facility_code",
-        )
-        top = filtered[:5]
-        if not top:
-            return (
-                "No eligible FEFO-compliant and cold-chain-compatible redistribution transfers match your current scope.",
-                ["Check donor safety stock (14d), cold-chain capability, or procurement priorities."],
-                [],
-                ["/api/v1/decisions/redistribution"],
-            )
-        evidence = [_evidence_from_redistribution(r) for r in top]
-        beneficiaries = sorted({f"{r.destination_facility_code} ({r.destination_facility_name})" for r in top})
-        donors = sorted({f"{r.source_facility_code} ({r.source_facility_name})" for r in top})
-        summary = [
-            f"{len(ctx.redistribution_plans)} FEFO transfer plans identified ({sum(r.recommended_quantity for r in ctx.redistribution_plans)} total simulated units).",
-            f"Surplus donors: {', '.join(donors)}.",
-            f"Shortage beneficiaries: {', '.join(beneficiaries)}.",
-            "Every match enforces donor 14-day safety stock, cold-chain compatibility, and >=14-day post-transit shelf life.",
-        ]
-        answer = (
-            f"Redistribution is recommended because surplus hubs ({', '.join(donors)}) hold stock above their 14-day safety buffer "
-            f"while shortage facilities ({', '.join(beneficiaries)}) face Critical/High stockout risk. "
-            f"FEFO selects the earliest viable batches first to prevent expiry wastage."
-        )
-        return answer, summary, evidence, ["/api/v1/decisions/redistribution"]
 
-    if any(k in q for k in ["procure", "order", "purchas", "buy", "supplier", "lead time"]):
-        filtered = _filter_by_question_entities(ctx.procurement_plans, question)
-        top = filtered[:5]
-        if not top:
-            return (
-                "No medicines currently require procurement below their reorder point for the selected scope.",
-                ["Usable stock plus approved pipeline exceeds reorder points."],
-                [],
-                ["/api/v1/decisions/procurement"],
-            )
-        evidence = [_evidence_from_procurement(p) for p in top]
-        total_cost = sum(p.estimated_cost_usd for p in ctx.procurement_plans)
-        summary = [
-            f"{len(ctx.procurement_plans)} facility-medicine pairs need procurement (simulated total est. cost ${total_cost:.2f}).",
-            f"Highest urgency item: {top[0].facility_code} needs {top[0].recommended_order_quantity} {top[0].medicine_unit} of {top[0].medicine_name}.",
-            "Quantities account for ML daily demand, supplier lead time, 95% service-level safety stock, and approved pipeline deductions.",
-        ]
-        answer = (
-            f"Urgent procurement is recommended for {len(ctx.procurement_plans)} simulated facility-medicine pairs where usable stock "
-            f"plus approved pipeline has fallen at or below the lead-time reorder point."
+def _answer_procurement(
+    question: str,
+    ctx: GroundedSupplyContext,
+) -> Tuple[str, List[str], List[CopilotEvidenceItem], List[str]]:
+    """Synthesize grounded explanation for lead-time-aware procurement priorities."""
+    filtered = _filter_by_question_entities(ctx.procurement_plans, question)
+    top = filtered[:5]
+    if not top:
+        return (
+            "No medicines currently require procurement below their reorder point for the selected scope.",
+            ["Usable stock plus approved pipeline exceeds reorder points."],
+            [],
+            ["/api/v1/decisions/procurement"],
         )
-        return answer, summary, evidence, ["/api/v1/decisions/procurement"]
+    evidence = [_evidence_from_procurement(p) for p in top]
+    total_cost = sum(p.estimated_cost_usd for p in ctx.procurement_plans)
+    summary = [
+        f"{len(ctx.procurement_plans)} facility-medicine pairs need procurement (simulated total est. cost ${total_cost:.2f}).",
+        f"Highest urgency item: {top[0].facility_code} needs {top[0].recommended_order_quantity} {top[0].medicine_unit} of {top[0].medicine_name}.",
+        "Quantities account for ML daily demand, supplier lead time, 95% service-level safety stock, and approved pipeline deductions.",
+    ]
+    answer = (
+        f"Urgent procurement is recommended for {len(ctx.procurement_plans)} simulated facility-medicine pairs where usable stock "
+        f"plus approved pipeline has fallen at or below the lead-time reorder point."
+    )
+    return answer, summary, evidence, ["/api/v1/decisions/procurement"]
 
-    if any(k in q for k in ["expir", "fefo", "wast", "quarantine", "batch"]):
-        at_risk = [b for b in ctx.expiry_batches if b.expiry_category != "SAFE"]
-        filtered = _filter_by_question_entities(at_risk, question)
-        top = filtered[:5]
-        if not top:
-            return (
-                "No expired or near-expiry batches fall inside the 90-day warning window for this scope.",
-                ["All active batches in scope are outside the 90-day expiry window."],
-                [],
-                ["/api/v1/expiry/summary", "/api/v1/expiry/batches"],
-            )
-        evidence = [_evidence_from_expiry(b) for b in top]
-        summary = [
-            f"Expired batches: {ctx.expiry_summary.expired_batches_count}; Critical (<=30d): {ctx.expiry_summary.expiring_within_critical_count}; Near-expiry (31-90d): {ctx.expiry_summary.expiring_within_warning_count}.",
-            f"Total simulated value at risk: ${ctx.expiry_summary.total_value_at_risk_usd:.2f}; projected wastage: {ctx.expiry_summary.total_projected_wastage_units} units (${ctx.expiry_summary.total_projected_wastage_value_usd:.2f}).",
-        ]
-        answer = (
-            f"FEFO expiry analysis flags {len(at_risk)} simulated batch(es) as expired or expiring within 90 days. "
-            f"Expired batches must be quarantined and excluded from usable stock, while critical-window surpluses are candidates for FEFO dispensing or transfer."
+
+def _answer_expiry(
+    question: str,
+    ctx: GroundedSupplyContext,
+) -> Tuple[str, List[str], List[CopilotEvidenceItem], List[str]]:
+    """Synthesize grounded explanation for deterministic FEFO expiry risk."""
+    at_risk = [b for b in ctx.expiry_batches if b.expiry_category != "SAFE"]
+    filtered = _filter_by_question_entities(at_risk, question)
+    top = filtered[:5]
+    if not top:
+        return (
+            "No expired or near-expiry batches fall inside the 90-day warning window for this scope.",
+            ["All active batches in scope are outside the 90-day expiry window."],
+            [],
+            ["/api/v1/expiry/summary", "/api/v1/expiry/batches"],
         )
-        return answer, summary, evidence, ["/api/v1/expiry/summary", "/api/v1/expiry/batches"]
+    evidence = [_evidence_from_expiry(b) for b in top]
+    summary = [
+        f"Expired batches: {ctx.expiry_summary.expired_batches_count}; Critical (<=30d): {ctx.expiry_summary.expiring_within_critical_count}; Near-expiry (31-90d): {ctx.expiry_summary.expiring_within_warning_count}.",
+        f"Total simulated value at risk: ${ctx.expiry_summary.total_value_at_risk_usd:.2f}; projected wastage: {ctx.expiry_summary.total_projected_wastage_units} units (${ctx.expiry_summary.total_projected_wastage_value_usd:.2f}).",
+    ]
+    answer = (
+        f"FEFO expiry analysis flags {len(at_risk)} simulated batch(es) as expired or expiring within 90 days. "
+        f"Expired batches must be quarantined and excluded from usable stock, while critical-window surpluses are candidates for FEFO dispensing or transfer."
+    )
+    return answer, summary, evidence, ["/api/v1/expiry/summary", "/api/v1/expiry/batches"]
 
-    # Default / Stockout risk question
+
+def _answer_stockout(
+    question: str,
+    ctx: GroundedSupplyContext,
+) -> Tuple[str, List[str], List[CopilotEvidenceItem], List[str]]:
+    """Synthesize grounded explanation for ML stockout risk predictions."""
     filtered = _filter_by_question_entities(ctx.stockout_predictions, question)
     top = filtered[:5]
     if not top:
@@ -324,6 +341,25 @@ def _synthesize_local_answer(
         f"{ctx.stockout_risk_counts.get('High', 0)} High (>5–12d) risk facility-medicine pairs in the simulated network."
     )
     return answer, summary, evidence, ["/api/v1/predictions/stockout"]
+
+
+def _synthesize_local_answer(
+    question: str,
+    ctx: GroundedSupplyContext,
+    history_text: str = "",
+) -> Tuple[str, List[str], List[CopilotEvidenceItem], List[str]]:
+    """Deterministically answer supply-chain questions using live Stage 1-4 data."""
+    q = f"{question} {history_text}".lower() if len(question.split()) <= 5 else question.lower()
+    intent_dispatch = (
+        (["top five", "top 5", "urgent action", "what should", "priorit", "overview", "summary"], lambda: _answer_top_priorities(ctx)),
+        (["redistribut", "transfer", "surplus", "benefit", "donor", "why"], lambda: _answer_redistribution(question, ctx)),
+        (["procure", "order", "purchas", "buy", "supplier", "lead time"], lambda: _answer_procurement(question, ctx)),
+        (["expir", "fefo", "wast", "quarantine", "batch"], lambda: _answer_expiry(question, ctx)),
+    )
+    for keywords, handler in intent_dispatch:
+        if any(k in q for k in keywords):
+            return handler()
+    return _answer_stockout(question, ctx)
 
 
 def _verify_gemini_grounding(

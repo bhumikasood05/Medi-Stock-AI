@@ -7,8 +7,8 @@ WORKDIR /app
 
 RUN useradd --create-home --shell /bin/bash appuser
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock .
+RUN pip install --no-cache-dir --only-binary :all: -r requirements.lock
 
 COPY app ./app
 COPY scripts ./scripts

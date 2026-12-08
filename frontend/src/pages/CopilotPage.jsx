@@ -48,12 +48,34 @@ export default function CopilotPage() {
       fetchCopilotStatus({ signal: controller.signal }),
       fetchFacilities({ limit: 50, signal: controller.signal }),
       fetchMedicines({ limit: 50, signal: controller.signal }),
-    ]).then(([statusRes, facRes, medRes]) => {
-      if (controller.signal.aborted) return;
-      if (statusRes.status === "fulfilled") setStatus(statusRes.value);
-      if (facRes.status === "fulfilled") setFacilities(facRes.value.items || []);
-      if (medRes.status === "fulfilled") setMedicines(medRes.value.items || []);
-    });
+    ])
+      .then(([statusRes, facRes, medRes]) => {
+        if (controller.signal.aborted) return;
+        const errors = [];
+        if (statusRes.status === "fulfilled") {
+          setStatus(statusRes.value);
+        } else if (!isAbortError(statusRes.reason)) {
+          errors.push(statusRes.reason?.message || "Unable to load AI Copilot status.");
+        }
+        if (facRes.status === "fulfilled") {
+          setFacilities(facRes.value.items || []);
+        } else if (!isAbortError(facRes.reason)) {
+          errors.push(facRes.reason?.message || "Unable to load facilities.");
+        }
+        if (medRes.status === "fulfilled") {
+          setMedicines(medRes.value.items || []);
+        } else if (!isAbortError(medRes.reason)) {
+          errors.push(medRes.reason?.message || "Unable to load medicines.");
+        }
+        if (errors.length > 0) {
+          setError(errors[0]);
+        }
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          setError(err?.message || "Unable to load AI Decision Copilot metadata.");
+        }
+      });
 
     return () => controller.abort();
   }, []);
@@ -106,9 +128,17 @@ export default function CopilotPage() {
     }
   };
 
+  const triggerAsk = (promptText) => {
+    handleAsk(promptText).catch((err) => {
+      if (!isAbortError(err)) {
+        setError(err?.message || "Unable to reach AI Decision Copilot.");
+      }
+    });
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    handleAsk();
+    triggerAsk();
   };
 
   const suggestions = status?.suggested_questions || DEFAULT_SUGGESTIONS;
@@ -124,10 +154,10 @@ export default function CopilotPage() {
       <div className="card">
         <div className="card-header toolbar">
           <div>
-            <h3 className="card-title" style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <Brain size={18} />
+            <h2 className="card-title" style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <Brain size={18} aria-hidden="true" />
               <span>AI Decision Copilot</span>
-            </h3>
+            </h2>
             <p className="card-muted" style={{ marginTop: "4px" }}>
               Provider Mode:{" "}
               <strong>
@@ -176,7 +206,7 @@ export default function CopilotPage() {
                   setError("");
                 }}
               >
-                <Trash2 size={14} />
+                <Trash2 size={14} aria-hidden="true" />
                 <span>Clear Session</span>
               </button>
             )}
@@ -194,7 +224,7 @@ export default function CopilotPage() {
                 type="button"
                 className="prompt-chip"
                 disabled={asking}
-                onClick={() => handleAsk(q)}
+                onClick={() => triggerAsk(q)}
               >
                 {q}
               </button>
@@ -218,7 +248,7 @@ export default function CopilotPage() {
             className="btn btn--primary"
             disabled={asking || questionInput.trim().length < 3}
           >
-            <Send size={14} />
+            <Send size={14} aria-hidden="true" />
             <span>{asking ? "Analyzing..." : "Ask Copilot"}</span>
           </button>
         </form>
@@ -229,7 +259,7 @@ export default function CopilotPage() {
       {messages.length === 0 ? (
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title">Session Ready</h3>
+            <h2 className="card-title">Session Ready</h2>
             <span className="badge badge--neutral">Read-Only</span>
           </div>
           <p className="card-muted">
@@ -238,7 +268,7 @@ export default function CopilotPage() {
           </p>
         </div>
       ) : (
-        <div className="chat-feed">
+        <div className="chat-feed" aria-live="polite" aria-label="Copilot conversation">
           {messages.map((msg) => {
             if (msg.role === "user") {
               return (
@@ -330,7 +360,7 @@ export default function CopilotPage() {
                     fontSize: "0.8rem",
                   }}
                 >
-                  <ShieldAlert size={14} style={{ flexShrink: 0 }} />
+                  <ShieldAlert size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
                   <span>{res.verification_prompt}</span>
                 </div>
               </div>

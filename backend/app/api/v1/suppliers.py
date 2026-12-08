@@ -114,9 +114,9 @@ def delete_supplier(supplier_id: int, db: Session = Depends(get_db)) -> None:
     try:
         db.delete(supplier)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot delete supplier because it is assigned to one or more medicines.",
-        )
+        ) from exc

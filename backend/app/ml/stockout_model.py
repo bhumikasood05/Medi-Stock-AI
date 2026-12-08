@@ -291,7 +291,7 @@ def predict_next_day_demand_batch(
         estimator = model_bundle["estimator"]
         preds = estimator.predict(X_batch)
         method_label = f"ml:{model_bundle['model_name']}"
-        for idx, raw_pred in zip(ml_indices, preds):
+        for idx, raw_pred in zip(ml_indices, preds, strict=True):
             results[idx] = (round(max(float(raw_pred), 0.0), 2), method_label)
 
     return results

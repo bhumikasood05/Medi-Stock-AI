@@ -124,6 +124,133 @@ def _build_explanation(
     return summary, factors
 
 
+def _collect_stock_and_logs(
+    db: Session,
+    ref_date: date,
+    facility_id: Optional[int],
+    medicine_id: Optional[int],
+) -> Tuple[
+    set[Tuple[int, int]],
+    Dict[Tuple[int, int], int],
+    Dict[Tuple[int, int], int],
+    Dict[Tuple[int, int], List[dict]],
+]:
+    """Query active/expired batch totals and consumption logs up to `ref_date`."""
+    batch_query = select(InventoryBatch)
+    log_query = select(ConsumptionLog).where(ConsumptionLog.log_date <= ref_date)
+    if facility_id is not None:
+        batch_query = batch_query.where(InventoryBatch.facility_id == facility_id)
+        log_query = log_query.where(ConsumptionLog.facility_id == facility_id)
+    if medicine_id is not None:
+        batch_query = batch_query.where(InventoryBatch.medicine_id == medicine_id)
+        log_query = log_query.where(ConsumptionLog.medicine_id == medicine_id)
+
+    usable_stock_map: Dict[Tuple[int, int], int] = defaultdict(int)
+    expired_stock_map: Dict[Tuple[int, int], int] = defaultdict(int)
+    pairs: set[Tuple[int, int]] = set()
+
+    for b in db.scalars(batch_query).all():
+        key = (b.facility_id, b.medicine_id)
+        pairs.add(key)
+        if b.status == "ACTIVE" and b.expiry_date >= ref_date:
+            usable_stock_map[key] += b.quantity_on_hand
+        else:
+            expired_stock_map[key] += b.quantity_on_hand
+
+    logs_by_pair: Dict[Tuple[int, int], List[dict]] = defaultdict(list)
+    for log in db.scalars(log_query).all():
+        key = (log.facility_id, log.medicine_id)
+        pairs.add(key)
+        logs_by_pair[key].append(
+            {
+                "log_date": log.log_date,
+                "quantity_consumed": log.quantity_consumed,
+                "patient_visits": log.patient_visits,
+            }
+        )
+
+    return pairs, usable_stock_map, expired_stock_map, logs_by_pair
+
+
+def _build_prediction_item(
+    facility: Facility,
+    medicine: Medicine,
+    available_stock: int,
+    expired_excluded: int,
+    history_days: int,
+    avg_30d: float,
+    recent_7d: float,
+    trend_pct: float,
+    predicted_daily: float,
+    pred_method: str,
+    ref_date: date,
+    risk_level: Optional[RiskLevel],
+) -> Optional[StockoutPredictionItem]:
+    """Build and filter one StockoutPredictionItem from aggregated stats and forecast."""
+    sufficient_history = history_days >= 7
+    if available_stock <= 0 and predicted_daily > 0:
+        est_days: Optional[float] = 0.0
+        est_date: Optional[date] = ref_date
+    elif predicted_daily > 0:
+        est_days = round(available_stock / predicted_daily, 1)
+        est_date = (
+            ref_date + timedelta(days=int(math.floor(est_days)))
+            if sufficient_history
+            else None
+        )
+    else:
+        est_days = None
+        est_date = None
+
+    computed_risk = _classify_stockout_risk(
+        available_stock, predicted_daily, est_days
+    )
+    if risk_level is not None and computed_risk != risk_level:
+        return None
+
+    summary, factors = _build_explanation(
+        facility=facility,
+        medicine=medicine,
+        available_stock=available_stock,
+        expired_excluded=expired_excluded,
+        avg_30d=avg_30d,
+        recent_7d=recent_7d,
+        trend_pct=trend_pct,
+        predicted_daily=predicted_daily,
+        estimated_days=est_days,
+        risk_level=computed_risk,
+        history_days=history_days,
+        prediction_method=pred_method,
+    )
+
+    return StockoutPredictionItem(
+        facility_id=facility.id,
+        facility_code=facility.code,
+        facility_name=facility.name,
+        facility_type=facility.facility_type,
+        medicine_id=medicine.id,
+        medicine_sku=medicine.sku,
+        medicine_name=medicine.name,
+        medicine_unit=medicine.unit,
+        criticality_level=medicine.criticality_level,
+        available_stock=available_stock,
+        expired_stock_excluded=expired_excluded,
+        avg_daily_consumption_30d=round(avg_30d, 2),
+        recent_7d_avg=round(recent_7d, 2),
+        trend_pct=round(trend_pct, 1),
+        predicted_daily_consumption=predicted_daily,
+        prediction_method=pred_method,
+        estimated_days_remaining=est_days,
+        estimated_stockout_date=est_date,
+        risk_level=computed_risk,
+        history_days_count=history_days,
+        sufficient_history=sufficient_history,
+        explanation_summary=summary,
+        explanation_factors=factors,
+        is_simulated=True,
+    )
+
+
 def compute_stockout_predictions(
     db: Session,
     facility_id: Optional[int] = None,
@@ -137,47 +264,11 @@ def compute_stockout_predictions(
 
     facilities = {f.id: f for f in db.scalars(select(Facility)).all()}
     medicines = {m.id: m for m in db.scalars(select(Medicine)).all()}
+    pairs, usable_stock_map, expired_stock_map, logs_by_pair = _collect_stock_and_logs(
+        db, ref_date, facility_id, medicine_id
+    )
 
-    batch_query = select(InventoryBatch)
-    log_query = select(ConsumptionLog)
-    if facility_id is not None:
-        batch_query = batch_query.where(InventoryBatch.facility_id == facility_id)
-        log_query = log_query.where(ConsumptionLog.facility_id == facility_id)
-    if medicine_id is not None:
-        batch_query = batch_query.where(InventoryBatch.medicine_id == medicine_id)
-        log_query = log_query.where(ConsumptionLog.medicine_id == medicine_id)
-
-    batches = db.scalars(batch_query).all()
-    logs = db.scalars(log_query).all()
-
-    usable_stock_map: Dict[Tuple[int, int], int] = defaultdict(int)
-    expired_stock_map: Dict[Tuple[int, int], int] = defaultdict(int)
-    pairs: set[Tuple[int, int]] = set()
-
-    for b in batches:
-        key = (b.facility_id, b.medicine_id)
-        pairs.add(key)
-        if b.status == "ACTIVE" and b.expiry_date >= ref_date:
-            usable_stock_map[key] += b.quantity_on_hand
-        else:
-            expired_stock_map[key] += b.quantity_on_hand
-
-    logs_by_pair: Dict[Tuple[int, int], List[dict]] = defaultdict(list)
-    for log in logs:
-        key = (log.facility_id, log.medicine_id)
-        pairs.add(key)
-        logs_by_pair[key].append(
-            {
-                "log_date": log.log_date,
-                "quantity_consumed": log.quantity_consumed,
-                "patient_visits": log.patient_visits,
-            }
-        )
-
-    results: List[StockoutPredictionItem] = []
     target_ts = pd.Timestamp(ref_date)
-
-    # Pre-build ordered DataFrames and batch-predict ML demand in one vectorized pass
     valid_pairs: List[Tuple[int, int]] = []
     pair_stats: Dict[Tuple[int, int], Tuple[int, int, int, float, float, float]] = {}
     batch_inputs: List[Tuple[pd.DataFrame, str]] = []
@@ -226,9 +317,8 @@ def compute_stockout_predictions(
         else []
     )
 
+    results: List[StockoutPredictionItem] = []
     for fac_id, med_id in valid_pairs:
-        facility = facilities[fac_id]
-        medicine = medicines[med_id]
         (
             available_stock,
             expired_excluded,
@@ -237,8 +327,6 @@ def compute_stockout_predictions(
             recent_7d,
             trend_pct,
         ) = pair_stats[(fac_id, med_id)]
-        sufficient_history = history_days >= 7
-
         if (fac_id, med_id) in batch_pair_indices:
             predicted_daily, pred_method = batch_predictions[
                 batch_pair_indices[(fac_id, med_id)]
@@ -247,70 +335,22 @@ def compute_stockout_predictions(
             predicted_daily = 0.0
             pred_method = "no_consumption_history"
 
-        if available_stock <= 0 and predicted_daily > 0:
-            est_days: Optional[float] = 0.0
-            est_date: Optional[date] = ref_date
-        elif predicted_daily > 0:
-            est_days = round(available_stock / predicted_daily, 1)
-            est_date = (
-                ref_date + timedelta(days=int(math.floor(est_days)))
-                if sufficient_history
-                else None
-            )
-        else:
-            est_days = None
-            est_date = None
-
-        computed_risk = _classify_stockout_risk(
-            available_stock, predicted_daily, est_days
-        )
-
-        if risk_level is not None and computed_risk != risk_level:
-            continue
-
-        summary, factors = _build_explanation(
-            facility=facility,
-            medicine=medicine,
+        item = _build_prediction_item(
+            facility=facilities[fac_id],
+            medicine=medicines[med_id],
             available_stock=available_stock,
             expired_excluded=expired_excluded,
+            history_days=history_days,
             avg_30d=avg_30d,
             recent_7d=recent_7d,
             trend_pct=trend_pct,
             predicted_daily=predicted_daily,
-            estimated_days=est_days,
-            risk_level=computed_risk,
-            history_days=history_days,
-            prediction_method=pred_method,
+            pred_method=pred_method,
+            ref_date=ref_date,
+            risk_level=risk_level,
         )
-
-        results.append(
-            StockoutPredictionItem(
-                facility_id=facility.id,
-                facility_code=facility.code,
-                facility_name=facility.name,
-                facility_type=facility.facility_type,
-                medicine_id=medicine.id,
-                medicine_sku=medicine.sku,
-                medicine_name=medicine.name,
-                medicine_unit=medicine.unit,
-                criticality_level=medicine.criticality_level,
-                available_stock=available_stock,
-                expired_stock_excluded=expired_excluded,
-                avg_daily_consumption_30d=round(avg_30d, 2),
-                recent_7d_avg=round(recent_7d, 2),
-                trend_pct=round(trend_pct, 1),
-                predicted_daily_consumption=predicted_daily,
-                prediction_method=pred_method,
-                estimated_days_remaining=est_days,
-                estimated_stockout_date=est_date,
-                risk_level=computed_risk,
-                history_days_count=history_days,
-                sufficient_history=sufficient_history,
-                explanation_summary=summary,
-                explanation_factors=factors,
-                is_simulated=True,
-            )
-        )
+        if item is not None:
+            results.append(item)
 
     results.sort(
         key=lambda item: (

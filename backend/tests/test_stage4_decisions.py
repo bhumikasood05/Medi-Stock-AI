@@ -6,7 +6,7 @@ from typing import Generator
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -419,3 +419,254 @@ def test_stage4_endpoints_with_seeded_dataset(
     assert proc_body["total"] > 0
     assert proc_body["total_estimated_cost_usd"] > 0
     assert proc_body["simulation"]["is_simulated"] is True
+
+
+def test_procurement_ignores_consumption_logs_after_reference_date(
+    db_and_client: tuple[Session, TestClient],
+) -> None:
+    """Trailing 14d consumption variance in procurement must ignore logs after reference_date."""
+    db, _ = db_and_client
+    today = date(2026, 12, 8)
+    sup = Supplier(
+        name="Boundary Supplier (Simulated)",
+        avg_lead_time_days=5,
+        reliability_score=0.9,
+        contact_region="District",
+        is_simulated=True,
+    )
+    fac = Facility(
+        code="PHC-BND",
+        name="Boundary PHC (Simulated)",
+        facility_type="PHC",
+        district="Central",
+        latitude=18.5,
+        longitude=73.8,
+        has_cold_chain=True,
+        is_simulated=True,
+    )
+    db.add_all([sup, fac])
+    db.flush()
+
+    med = Medicine(
+        sku="MED-BND-1",
+        name="Boundary Med",
+        category="Essential",
+        unit="tablets",
+        requires_cold_chain=False,
+        unit_cost_usd=1.0,
+        criticality_level="HIGH",
+        default_supplier_id=sup.id,
+        is_simulated=True,
+    )
+    db.add(med)
+    db.flush()
+
+    db.add(
+        InventoryBatch(
+            facility_id=fac.id,
+            medicine_id=med.id,
+            batch_number="BND-1",
+            quantity_on_hand=20,
+            received_date=today - timedelta(days=30),
+            expiry_date=today + timedelta(days=90),
+            status="ACTIVE",
+            is_simulated=True,
+        )
+    )
+    for offset in range(1, 11):
+        db.add(
+            ConsumptionLog(
+                facility_id=fac.id,
+                medicine_id=med.id,
+                log_date=today - timedelta(days=offset),
+                quantity_consumed=10,
+                patient_visits=12,
+                is_simulated=True,
+            )
+        )
+    db.commit()
+
+    baseline = compute_procurement_recommendations(
+        db, facility_id=fac.id, medicine_id=med.id, reference_date=today
+    )
+    assert len(baseline) == 1
+
+    # Add extreme future consumption log strictly after reference_date
+    db.add(
+        ConsumptionLog(
+            facility_id=fac.id,
+            medicine_id=med.id,
+            log_date=today + timedelta(days=3),
+            quantity_consumed=5000,
+            patient_visits=5000,
+            is_simulated=True,
+        )
+    )
+    db.commit()
+
+    after_future_log = compute_procurement_recommendations(
+        db, facility_id=fac.id, medicine_id=med.id, reference_date=today
+    )
+    assert len(after_future_log) == 1
+    assert after_future_log[0].demand_std_7d == baseline[0].demand_std_7d
+    assert after_future_log[0].demand_std_7d == 0.0
+    assert after_future_log[0].safety_stock_units == baseline[0].safety_stock_units
+    assert (
+        after_future_log[0].recommended_order_quantity
+        == baseline[0].recommended_order_quantity
+    )
+
+
+def test_decision_actions_rejection_duplicate_and_batch_validation_edges(
+    db_and_client: tuple[Session, TestClient],
+) -> None:
+    """Audit endpoint must reject expired/oversized batch approvals, suppress dupes, and allow reject->approve."""
+    db, client = db_and_client
+    today = date.today()
+    donor = Facility(
+        code="DH-EDGE",
+        name="Donor Edge Hospital (Simulated)",
+        facility_type="DISTRICT_HOSPITAL",
+        district="Central",
+        latitude=18.5,
+        longitude=73.8,
+        has_cold_chain=True,
+        is_simulated=True,
+    )
+    dest = Facility(
+        code="PHC-EDGE",
+        name="Target Edge PHC (Simulated)",
+        facility_type="PHC",
+        district="East",
+        latitude=18.6,
+        longitude=73.9,
+        has_cold_chain=True,
+        is_simulated=True,
+    )
+    med = Medicine(
+        sku="MED-EDGE-1",
+        name="Edge Antibiotic",
+        category="Antibiotic",
+        unit="tablets",
+        requires_cold_chain=False,
+        unit_cost_usd=1.0,
+        criticality_level="HIGH",
+        is_simulated=True,
+    )
+    db.add_all([donor, dest, med])
+    db.flush()
+
+    active_batch = InventoryBatch(
+        facility_id=donor.id,
+        medicine_id=med.id,
+        batch_number="EDGE-ACT",
+        quantity_on_hand=50,
+        received_date=today - timedelta(days=20),
+        expiry_date=today + timedelta(days=90),
+        status="ACTIVE",
+        is_simulated=True,
+    )
+    expired_batch = InventoryBatch(
+        facility_id=donor.id,
+        medicine_id=med.id,
+        batch_number="EDGE-EXP",
+        quantity_on_hand=50,
+        received_date=today - timedelta(days=120),
+        expiry_date=today - timedelta(days=2),
+        status="EXPIRED",
+        is_simulated=True,
+    )
+    db.add_all([active_batch, expired_batch])
+    db.commit()
+
+    # 1. Expired batch approval blocked (400)
+    exp_res = client.post(
+        "/api/v1/decisions/actions",
+        json={
+            "action_type": "REDISTRIBUTION",
+            "decision": "APPROVED",
+            "source_facility_id": donor.id,
+            "target_facility_id": dest.id,
+            "medicine_id": med.id,
+            "quantity": 10,
+            "batch_id": expired_batch.id,
+            "rationale": "Should fail due to expired batch.",
+        },
+    )
+    assert exp_res.status_code == 400
+
+    # 2. Quantity exceeding batch quantity_on_hand blocked (400)
+    qty_res = client.post(
+        "/api/v1/decisions/actions",
+        json={
+            "action_type": "REDISTRIBUTION",
+            "decision": "APPROVED",
+            "source_facility_id": donor.id,
+            "target_facility_id": dest.id,
+            "medicine_id": med.id,
+            "quantity": 999,
+            "batch_id": active_batch.id,
+            "rationale": "Should fail due to quantity exceeding batch.",
+        },
+    )
+    assert qty_res.status_code == 400
+
+    # 3. Rejecting first still allows subsequent approval, while duplicate approval returns 409
+    rej = client.post(
+        "/api/v1/decisions/actions",
+        json={
+            "action_type": "REDISTRIBUTION",
+            "decision": "REJECTED",
+            "source_facility_id": donor.id,
+            "target_facility_id": dest.id,
+            "medicine_id": med.id,
+            "quantity": 25,
+            "batch_id": active_batch.id,
+            "rationale": "Initial deferment.",
+        },
+    )
+    assert rej.status_code == 201
+
+    app1 = client.post(
+        "/api/v1/decisions/actions",
+        json={
+            "action_type": "REDISTRIBUTION",
+            "decision": "APPROVED",
+            "source_facility_id": donor.id,
+            "target_facility_id": dest.id,
+            "medicine_id": med.id,
+            "quantity": 25,
+            "batch_id": active_batch.id,
+            "rationale": "Approved on re-review.",
+        },
+    )
+    assert app1.status_code == 201
+
+    app_dup = client.post(
+        "/api/v1/decisions/actions",
+        json={
+            "action_type": "REDISTRIBUTION",
+            "decision": "APPROVED",
+            "source_facility_id": donor.id,
+            "target_facility_id": dest.id,
+            "medicine_id": med.id,
+            "quantity": 25,
+            "batch_id": active_batch.id,
+            "rationale": "Duplicate approval attempt.",
+        },
+    )
+    assert app_dup.status_code == 409
+
+
+def test_expiry_and_decisions_query_validation_edges(
+    db_and_client: tuple[Session, TestClient],
+) -> None:
+    """Invalid expiry windows and out-of-range pagination bounds must return clean 422 responses."""
+    _, client = db_and_client
+
+    bad_window = client.get("/api/v1/expiry/summary?critical_days=90&warning_days=30")
+    assert bad_window.status_code == 422
+
+    bad_limit = client.get("/api/v1/decisions/redistribution?limit=500")
+    assert bad_limit.status_code == 422
+    assert bad_limit.json()["error"] == "validation_error"

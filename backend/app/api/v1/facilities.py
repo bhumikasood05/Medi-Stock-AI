@@ -138,9 +138,9 @@ def delete_facility(facility_id: int, db: Session = Depends(get_db)) -> None:
     try:
         db.delete(facility)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot delete facility because it has linked inventory batches or logs.",
-        )
+        ) from exc

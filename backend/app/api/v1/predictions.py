@@ -159,5 +159,5 @@ def get_model_evaluation() -> ModelEvaluationResponse:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
-        )
+        ) from exc
     return ModelEvaluationResponse(**report)

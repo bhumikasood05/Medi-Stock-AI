@@ -19,7 +19,11 @@ export function ConsumptionTrendChart({ data, titleLabel }) {
   }
 
   return (
-    <div className="chart-box">
+    <div
+      className="chart-box"
+      role="img"
+      aria-label={`Line chart showing 30-day daily consumption and 7-day rolling average for ${titleLabel || "selected medicine"}`}
+    >
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 20, left: 4, bottom: 8 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#d9e2ec" />
@@ -59,7 +63,11 @@ export function ActualVsPredictedChart({ data }) {
   }
 
   return (
-    <div className="chart-box">
+    <div
+      className="chart-box"
+      role="img"
+      aria-label="Line chart comparing actual vs ML predicted daily demand on the held-out test split"
+    >
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 20, left: 4, bottom: 8 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#d9e2ec" />

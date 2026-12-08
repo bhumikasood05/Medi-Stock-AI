@@ -22,14 +22,14 @@ const NAV_ITEMS = [
 
 export default function Sidebar() {
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Sidebar">
       <div className="sidebar-brand">
         <div className="sidebar-brand-icon">
-          <Activity size={20} />
+          <Activity size={20} aria-hidden="true" />
         </div>
         <div>
-          <h1>MediStock AI</h1>
-          <p>Last-Mile Supply Intelligence</p>
+          <p className="sidebar-brand-title">MediStock AI</p>
+          <p className="sidebar-brand-subtitle">Last-Mile Supply Intelligence</p>
         </div>
       </div>
 
@@ -44,7 +44,7 @@ export default function Sidebar() {
             }
           >
             <span className="nav-link-left">
-              <Icon size={16} />
+              <Icon size={16} aria-hidden="true" />
               <span>{label}</span>
             </span>
             <span className="nav-stage-tag">{stage}</span>
