@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 import pandas as pd
 
-from app.core.config import normalize_database_url
+from app.core.config import Settings, normalize_database_url
 from app.main import app
 from app.ml.stockout_model import (
     load_saved_model,
@@ -28,8 +28,22 @@ def test_managed_postgres_url_normalization() -> None:
         normalize_database_url("postgresql+psycopg://user:pass@host:5432/db")
         == "postgresql+psycopg://user:pass@host:5432/db"
     )
+    assert (
+        normalize_database_url(
+            "postgresql://user:pass@ep-demo.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+        )
+        == "postgresql+psycopg://user:pass@ep-demo.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    )
     assert normalize_database_url("sqlite://") == "sqlite://"
     assert normalize_database_url("   ") == ""
+
+    settings = Settings(
+        cors_origins="https://medistock-ai.vercel.app/ , http://localhost:5173/"
+    )
+    assert settings.cors_origin_list == [
+        "https://medistock-ai.vercel.app",
+        "http://localhost:5173",
+    ]
 
 
 def test_sanitized_validation_error_and_restricted_cors() -> None:

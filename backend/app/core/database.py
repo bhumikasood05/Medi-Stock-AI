@@ -22,6 +22,7 @@ def build_engine(database_url: str) -> Engine | None:
     return create_engine(
         normalized,
         pool_pre_ping=True,
+        pool_recycle=300,
         pool_size=5,
         max_overflow=10,
     )

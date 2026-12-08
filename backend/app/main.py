@@ -1,17 +1,31 @@
 """FastAPI application entrypoint for MediStock AI."""
 
+from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.core.database import engine, init_db_tables
 from app.schemas.common import ErrorResponse
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Ensure SQLAlchemy tables exist on startup when a database engine is configured."""
+    if engine is not None:
+        try:
+            init_db_tables()
+        except SQLAlchemyError as exc:
+            logger.warning("Startup table initialization skipped (%s).", type(exc).__name__)
+    yield
 
 
 def create_app() -> FastAPI:
@@ -28,6 +42,7 @@ def create_app() -> FastAPI:
         ),
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     application.add_middleware(
