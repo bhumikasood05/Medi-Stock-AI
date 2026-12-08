@@ -1,0 +1,171 @@
+{
+  "trained_at_utc": "2026-12-08T09:20:07.028158+00:00",
+  "is_simulated": true,
+  "clinically_validated": false,
+  "selected_model": "RandomForestRegressor",
+  "selection_criterion": "Lowest Validation MAE across chronological split",
+  "feature_columns": [
+    "lag_1",
+    "lag_7",
+    "rolling_mean_7",
+    "rolling_mean_14",
+    "rolling_mean_30",
+    "rolling_std_7",
+    "trend_ratio",
+    "day_of_week",
+    "is_weekend",
+    "facility_tier_code",
+    "patient_visits_lag_1"
+  ],
+  "split_summary": {
+    "total_supervised_rows": 5063,
+    "train_rows": 3538,
+    "validation_rows": 732,
+    "test_rows": 793,
+    "train_date_range": [
+      "2026-09-16",
+      "2026-11-12"
+    ],
+    "validation_date_range": [
+      "2026-11-13",
+      "2026-11-24"
+    ],
+    "test_date_range": [
+      "2026-11-25",
+      "2026-12-07"
+    ]
+  },
+  "models_compared": [
+    {
+      "model_name": "Baseline_7DayMovingAvg",
+      "model_type": "heuristic_baseline",
+      "validation_metrics": {
+        "mae": 3.809,
+        "rmse": 6.662,
+        "r2": 0.9298,
+        "mape_pct": 17.41
+      },
+      "test_metrics": {
+        "mae": 3.822,
+        "rmse": 6.827,
+        "r2": 0.9308,
+        "mape_pct": 16.73
+      }
+    },
+    {
+      "model_name": "RidgeRegression",
+      "model_type": "scikit_learn",
+      "validation_metrics": {
+        "mae": 3.291,
+        "rmse": 5.511,
+        "r2": 0.9519,
+        "mape_pct": 18.12
+      },
+      "test_metrics": {
+        "mae": 3.204,
+        "rmse": 5.292,
+        "r2": 0.9584,
+        "mape_pct": 17.53
+      }
+    },
+    {
+      "model_name": "RandomForestRegressor",
+      "model_type": "scikit_learn",
+      "validation_metrics": {
+        "mae": 2.813,
+        "rmse": 5.054,
+        "r2": 0.9596,
+        "mape_pct": 12.13
+      },
+      "test_metrics": {
+        "mae": 2.931,
+        "rmse": 5.569,
+        "r2": 0.9539,
+        "mape_pct": 11.95
+      }
+    },
+    {
+      "model_name": "GradientBoostingRegressor",
+      "model_type": "scikit_learn",
+      "validation_metrics": {
+        "mae": 2.856,
+        "rmse": 5.153,
+        "r2": 0.958,
+        "mape_pct": 12.26
+      },
+      "test_metrics": {
+        "mae": 2.797,
+        "rmse": 4.823,
+        "r2": 0.9655,
+        "mape_pct": 11.94
+      }
+    }
+  ],
+  "test_daily_actual_vs_predicted": [
+    {
+      "date": "2026-11-25",
+      "actual_consumption": 1624.0,
+      "predicted_consumption": 1638.1
+    },
+    {
+      "date": "2026-11-26",
+      "actual_consumption": 1588.0,
+      "predicted_consumption": 1622.86
+    },
+    {
+      "date": "2026-11-27",
+      "actual_consumption": 1632.0,
+      "predicted_consumption": 1598.11
+    },
+    {
+      "date": "2026-11-28",
+      "actual_consumption": 1367.0,
+      "predicted_consumption": 1317.76
+    },
+    {
+      "date": "2026-11-29",
+      "actual_consumption": 1062.0,
+      "predicted_consumption": 1148.29
+    },
+    {
+      "date": "2026-11-30",
+      "actual_consumption": 1561.0,
+      "predicted_consumption": 1659.99
+    },
+    {
+      "date": "2026-12-01",
+      "actual_consumption": 1627.0,
+      "predicted_consumption": 1649.88
+    },
+    {
+      "date": "2026-12-02",
+      "actual_consumption": 1624.0,
+      "predicted_consumption": 1648.75
+    },
+    {
+      "date": "2026-12-03",
+      "actual_consumption": 1678.0,
+      "predicted_consumption": 1601.99
+    },
+    {
+      "date": "2026-12-04",
+      "actual_consumption": 1673.0,
+      "predicted_consumption": 1617.2
+    },
+    {
+      "date": "2026-12-05",
+      "actual_consumption": 1406.0,
+      "predicted_consumption": 1356.8
+    },
+    {
+      "date": "2026-12-06",
+      "actual_consumption": 1099.0,
+      "predicted_consumption": 1124.82
+    },
+    {
+      "date": "2026-12-07",
+      "actual_consumption": 1631.0,
+      "predicted_consumption": 1608.8
+    }
+  ]
+}

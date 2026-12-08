@@ -1,0 +1,97 @@
+"""Regression tests for security hardening, managed Postgres URLs, and ML batch parity."""
+
+from fastapi.testclient import TestClient
+import pandas as pd
+
+from app.core.config import normalize_database_url
+from app.main import app
+from app.ml.stockout_model import (
+    load_saved_model,
+    predict_next_day_demand,
+    predict_next_day_demand_batch,
+)
+
+client = TestClient(app)
+
+
+def test_managed_postgres_url_normalization() -> None:
+    """Cloud Postgres URLs must normalize cleanly to psycopg v3 driver."""
+    assert (
+        normalize_database_url("postgres://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert (
+        normalize_database_url("postgresql://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert (
+        normalize_database_url("postgresql+psycopg://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert normalize_database_url("sqlite://") == "sqlite://"
+    assert normalize_database_url("   ") == ""
+
+
+def test_sanitized_validation_error_and_restricted_cors() -> None:
+    """Validation errors must be readable and CORS must not expose wildcard methods."""
+    res = client.post("/api/v1/copilot/ask", json={"question": "hi"})
+    assert res.status_code == 422
+    body = res.json()
+    assert body["error"] == "validation_error"
+    assert "question:" in body["detail"]
+    assert "[{" not in body["detail"]
+
+    preflight = client.options(
+        "/api/v1/health",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    allowed_methods = preflight.headers.get("access-control-allow-methods", "")
+    assert "*" not in allowed_methods
+    assert "GET" in allowed_methods
+
+
+def test_ml_model_cache_and_batch_prediction_parity() -> None:
+    """Batched ML inference must match single-row inference identically and cache bundle."""
+    bundle_1 = load_saved_model()
+    bundle_2 = load_saved_model()
+    assert bundle_1 is not None
+    assert bundle_1 is bundle_2
+
+    dates = pd.date_range("2026-11-20", periods=15, freq="D")
+    series_a = pd.DataFrame(
+        {
+            "log_date": dates,
+            "quantity_consumed": [10, 12, 11, 14, 15, 9, 8, 11, 13, 12, 14, 16, 10, 9, 13],
+            "patient_visits": [15] * 15,
+        }
+    )
+    series_b = pd.DataFrame(
+        {
+            "log_date": dates,
+            "quantity_consumed": [40, 42, 38, 45, 44, 35, 30, 41, 43, 46, 48, 50, 39, 32, 47],
+            "patient_visits": [60] * 15,
+        }
+    )
+    series_short = series_a.tail(4).copy()
+    series_zero = pd.DataFrame(
+        {"log_date": dates, "quantity_consumed": [0] * 15, "patient_visits": [5] * 15}
+    )
+
+    target_ts = pd.Timestamp("2026-12-08")
+    inputs = [
+        (series_a, "PHC"),
+        (series_b, "DISTRICT_HOSPITAL"),
+        (series_short, "RURAL_CLINIC"),
+        (series_zero, "PHC"),
+    ]
+    batched = predict_next_day_demand_batch(inputs, target_ts, model_bundle=bundle_1)
+    singles = [
+        predict_next_day_demand(df, ftype, target_ts, model_bundle=bundle_1)
+        for df, ftype in inputs
+    ]
+    assert batched == singles

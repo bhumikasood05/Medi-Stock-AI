@@ -1,0 +1,48 @@
+:root {
+  /* Clinical Trust Palette */
+  --color-bg-app: #f4f7fa;
+  --color-bg-surface: #ffffff;
+  --color-bg-sidebar: #0f2537;
+  --color-bg-sidebar-hover: #183750;
+  --color-bg-sidebar-active: #1f4b6e;
+
+  --color-text-primary: #102a43;
+  --color-text-secondary: #486581;
+  --color-text-muted: #627d98;
+  --color-text-inverse: #f0f4f8;
+
+  --color-border: #d9e2ec;
+  --color-border-strong: #bcccdc;
+
+  /* Semantic Status Colors */
+  --color-primary: #0b6e8c;
+  --color-primary-soft: #e6f4f8;
+  --color-success: #16794f;
+  --color-success-soft: #e7f6ee;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3c7;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fee2e2;
+  --color-info: #1d4ed8;
+  --color-info-soft: #eff6ff;
+
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radii & Shadows */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 3px rgba(16, 42, 67, 0.06);
+  --shadow-md: 0 4px 14px rgba(16, 42, 67, 0.08);
+
+  /* Layout */
+  --sidebar-width: 256px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+}
