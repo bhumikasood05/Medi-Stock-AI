@@ -18,6 +18,9 @@ node_modules/
 frontend/dist/
 frontend/.vite/
 
+# Vercel
+.vercel/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

@@ -1,11 +1,13 @@
 """PostgreSQL database engine, session factory, and health check helpers."""
 
+import os
 from typing import Generator, Tuple
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings, normalize_database_url
 
@@ -19,6 +21,11 @@ def build_engine(database_url: str) -> Engine | None:
     normalized = normalize_database_url(database_url)
     if not normalized:
         return None
+    if os.getenv("VERCEL"):
+        return create_engine(
+            normalized,
+            poolclass=NullPool,
+        )
     return create_engine(
         normalized,
         pool_pre_ping=True,

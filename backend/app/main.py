@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 import logging
+import os
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -19,8 +20,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Ensure SQLAlchemy tables exist on startup when a database engine is configured."""
-    if engine is not None:
+    """Ensure SQLAlchemy tables exist on non-serverless startup when DB is configured."""
+    if engine is not None and not os.getenv("VERCEL"):
         try:
             init_db_tables()
         except SQLAlchemyError as exc:
@@ -88,6 +89,7 @@ def create_app() -> FastAPI:
     application.include_router(api_router, prefix=settings.api_v1_prefix)
 
     @application.get("/", tags=["System & Health"])
+    @application.get("/api", tags=["System & Health"])
     def read_root() -> dict[str, str]:
         """Provide quick links to API documentation and health endpoints."""
         return {

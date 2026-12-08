@@ -10,13 +10,14 @@ client = TestClient(app)
 
 
 def test_root_endpoint() -> None:
-    """Root endpoint should expose documentation and health URLs."""
-    response = client.get("/")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["service"] == "MediStock AI"
-    assert payload["docs"] == "/docs"
-    assert payload["health"] == "/api/v1/health"
+    """Root and /api endpoints should expose documentation and health URLs."""
+    for path in ("/", "/api"):
+        response = client.get(path)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["service"] == "MediStock AI"
+        assert payload["docs"] == "/docs"
+        assert payload["health"] == "/api/v1/health"
 
 
 def test_health_endpoint() -> None:

@@ -2,8 +2,11 @@
 
 from fastapi.testclient import TestClient
 import pandas as pd
+import pytest
+from sqlalchemy.pool import NullPool, QueuePool
 
 from app.core.config import Settings, normalize_database_url
+from app.core.database import build_engine
 from app.main import app
 from app.ml.stockout_model import (
     load_saved_model,
@@ -109,3 +112,18 @@ def test_ml_model_cache_and_batch_prediction_parity() -> None:
         for df, ftype in inputs
     ]
     assert batched == singles
+
+
+def test_serverless_engine_uses_nullpool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vercel serverless runtime must use NullPool while non-serverless uses QueuePool."""
+    monkeypatch.delenv("VERCEL", raising=False)
+    standard_engine = build_engine("postgresql://user:pass@host:5432/db")
+    assert standard_engine is not None
+    assert isinstance(standard_engine.pool, QueuePool)
+    standard_engine.dispose()
+
+    monkeypatch.setenv("VERCEL", "1")
+    serverless_engine = build_engine("postgresql://user:pass@host:5432/db")
+    assert serverless_engine is not None
+    assert isinstance(serverless_engine.pool, NullPool)
+    serverless_engine.dispose()
