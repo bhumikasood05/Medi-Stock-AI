@@ -53,12 +53,20 @@ def test_managed_postgres_url_normalization() -> None:
 
 def test_sanitized_validation_error_and_restricted_cors() -> None:
     """Validation errors must be readable and CORS must not expose wildcard methods."""
-    res = client.post("/api/v1/copilot/ask", json={"question": "hi"})
-    assert res.status_code == 422
-    body = res.json()
-    assert body["error"] == "validation_error"
-    assert "question:" in body["detail"]
-    assert "[{" not in body["detail"]
+    def override_get_db():
+        # Request validation rejects the payload before the route uses the session.
+        yield None
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        res = client.post("/api/v1/copilot/ask", json={"question": "hi"})
+        assert res.status_code == 422
+        body = res.json()
+        assert body["error"] == "validation_error"
+        assert "question:" in body["detail"]
+        assert "[{" not in body["detail"]
+    finally:
+        app.dependency_overrides.clear()
 
     preflight = client.options(
         "/api/v1/health",

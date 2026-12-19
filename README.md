@@ -175,7 +175,7 @@ npm.cmd run dev
 
 ## 10. Testing & Build Commands
 
-### Backend Test Suite (`backend/tests/`, 36 test functions across Stages 1–5 & Data-Integrity Audit)
+### Backend Test Suite (`backend/tests/`, 35 tests across Stages 1–5 & Data-Integrity Audit)
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
