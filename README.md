@@ -175,7 +175,7 @@ npm.cmd run dev
 
 ## 10. Testing & Build Commands
 
-### Backend Test Suite (26 Tests across Stages 1–5 & Data-Integrity Audit)
+### Backend Test Suite (`backend/tests/`, 36 test functions across Stages 1–5 & Data-Integrity Audit)
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
@@ -235,3 +235,9 @@ Key endpoint groups under `/api/v1`:
 - **Transport & Routing Approximation:** Redistribution distances use straight-line Haversine distance (`geo.py`) and heuristic road transit days rather than live traffic or road-network routing.
 - **Non-Mutating Approvals & Read-Only Copilot:** Approving or rejecting a recommendation in the Decision Center records an audit entry in `action_logs` without altering `inventory_batches` or executing external transfers/orders. The AI Decision Copilot is strictly read-only and blocks clinical or automated mutation requests.
 - **Sequential Multi-Batch Expiry Caveat:** Expiry wastage compares each batch's quantity against trailing 30-day consumption over its remaining days independently; if a facility holds multiple near-expiry batches of the same medicine in the same short window, cumulative cross-batch depletion is not sequentially subtracted.
+
+---
+
+## 14. License
+
+MIT License — see [LICENSE](LICENSE).
