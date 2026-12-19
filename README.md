@@ -1,3 +1,17 @@
+<div align="center">
+
+<img src="docs/cover.png" width="100%" alt="MediStock AI — Predictive Supply-Chain Intelligence"/>
+
+<br/>
+
+<p>
+  <a href="https://github.com/bhumikasood05/Medi-Stock-AI/actions/workflows/ci.yml"><img src="https://github.com/bhumikasood05/Medi-Stock-AI/actions/workflows/ci.yml/badge.svg" alt="CI Status"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1E293B?style=flat-square" alt="MIT License"/></a>
+  <img src="https://img.shields.io/badge/Data-Simulated_Only-0F172A?style=flat-square&color=2DD4BF" alt="Simulated Data"/>
+</p>
+
+</div>
+
 # MediStock AI
 
 **Predictive Supply-Chain Intelligence for Last-Mile Healthcare**
